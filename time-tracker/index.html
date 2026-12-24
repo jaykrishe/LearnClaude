@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Learning Time Tracker</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --accent: #3b82f6; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 16px; }
+  h2 { font-size: 16px; margin: 28px 0 8px; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .totals b { display: block; font-size: 22px; }
+  form { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  label { display: flex; flex-direction: column; font-size: 13px; }
+  .wide { grid-column: 1 / -1; }
+  input, select, button { font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .timer { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .timer output { font-size: 24px; font-variant-numeric: tabular-nums; }
+  .chart { display: flex; align-items: flex-end; gap: 4px; height: 120px; }
+  .chart div { flex: 1; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 1px; }
+  .range { display: flex; justify-content: space-between; font-size: 12px; opacity: .7; }
+  .topic { display: grid; grid-template-columns: 160px 1fr 70px; gap: 10px; align-items: center; }
+  .topic span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar { height: 8px; background: var(--accent); border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; }
+  td { border-bottom: 1px solid var(--line); padding: 8px 6px; vertical-align: top; overflow-wrap: anywhere; }
+  td small { display: block; opacity: .7; }
+  #message { min-height: 1.5em; color: #d9480f; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<h1>Learning Time Tracker</h1>
+
+<div class="totals">
+  <div class="card">Today<b id="today">0m</b></div>
+  <div class="card">Last 7 days<b id="week">0m</b></div>
+  <div class="card">All time<b id="all">0m</b></div>
+</div>
+
+<h2>Add time</h2>
+<div class="card">
+  <div class="timer">
+    <output id="clock">0:00:00</output>
+    <button type="button" id="toggle">Start timer</button>
+  </div>
+  <form id="form">
+    <label class="wide">Topic
+      <input id="topic" list="topics" maxlength="100" required placeholder="e.g. Kubernetes, Rust, MCP">
+    </label>
+    <datalist id="topics"></datalist>
+    <label>Type
+      <select id="category"><option>Reading</option><option>Learning</option><option>Practice</option></select>
+    </label>
+    <label>Date <input id="day" type="date" required></label>
+    <label>Hours <input id="hours" type="number" min="0" max="24" step="1" value="0"></label>
+    <label>Minutes <input id="minutes" type="number" min="0" max="1440" step="1" value="30"></label>
+    <label class="wide">Notes (optional) <input id="notes" maxlength="1000" placeholder="What did you learn?"></label>
+    <button class="primary wide">Save</button>
+  </form>
+  <p id="message" role="status"></p>
+</div>
+
+<h2>Last 14 days</h2>
+<div class="card">
+  <div class="chart" id="chart"></div>
+  <div class="range"><span id="from"></span><span>Today</span></div>
+</div>
+
+<h2>Time by topic</h2>
+<div class="card" id="byTopic"></div>
+
+<h2>Entries</h2>
+<table><tbody id="entries"></tbody></table>
+<p><a href="/export.csv">Export to CSV</a></p>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const TIMER_KEY = "timerStart";
+
+// Local date as YYYY-MM-DD (toISOString would give the UTC date).
+function isoDay(daysAgo = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function format(minutes) {
+  const h = Math.floor(minutes / 60), m = minutes % 60;
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+
+// textContent keeps whatever you typed from being run as HTML.
+function el(tag, text = "", className = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
+}
+
+const sum = (list) => list.reduce((total, e) => total + e.minutes, 0);
+
+async function api(path, options) {
+  const response = await fetch(path, options).catch(() => {
+    throw new Error("Can't reach the app. Is `python3 app.py` still running?");
+  });
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error);
+  return body;
+}
+
+async function refresh() {
+  const entries = await api("/api/entries");
+  const today = isoDay();
+  const weekStart = isoDay(6);
+  $("today").textContent = format(sum(entries.filter((e) => e.day === today)));
+  $("week").textContent = format(sum(entries.filter((e) => e.day >= weekStart && e.day <= today)));
+  $("all").textContent = format(sum(entries));
+
+  const days = [...Array(14).keys()].reverse().map((ago) => isoDay(ago));
+  const perDay = days.map((day) => sum(entries.filter((e) => e.day === day)));
+  const maxDay = Math.max(...perDay, 1);
+  $("chart").replaceChildren(...days.map((day, i) => {
+    const bar = el("div");
+    bar.style.height = `${(perDay[i] / maxDay) * 100}%`;
+    bar.title = `${day}: ${format(perDay[i])}`;
+    return bar;
+  }));
+  $("from").textContent = days[0];
+
+  // Group topics ignoring case, so "rust" and "Rust" count together.
+  const topics = new Map();
+  for (const e of entries) {
+    const key = e.topic.toLowerCase();
+    const item = topics.get(key) || { name: e.topic, minutes: 0 };
+    item.minutes += e.minutes;
+    topics.set(key, item);
+  }
+  const ranked = [...topics.values()].sort((a, b) => b.minutes - a.minutes);
+  $("topics").replaceChildren(...ranked.map((t) => new Option(t.name)));
+  $("byTopic").replaceChildren(...(ranked.length ? ranked.map((t) => {
+    const row = el("div", "", "topic");
+    const bar = el("div", "", "bar");
+    bar.style.width = `${(t.minutes / ranked[0].minutes) * 100}%`;
+    const track = el("span");
+    track.append(bar);
+    row.append(el("span", t.name), track, el("span", format(t.minutes)));
+    return row;
+  }) : [el("span", "Nothing logged yet.")]));
+
+  $("entries").replaceChildren(...entries.map((e) => {
+    const row = el("tr");
+    const what = el("td", e.topic);
+    what.append(el("small", [e.category, e.notes].filter(Boolean).join(" · ")));
+    const button = el("button", "Delete");
+    button.onclick = async () => {
+      if (!confirm(`Delete ${format(e.minutes)} of ${e.topic} on ${e.day}?`)) return;
+      await run(() => api(`/api/entries/${e.id}`, { method: "DELETE" }));
+    };
+    const actions = el("td");
+    actions.append(button);
+    row.append(el("td", e.day), what, el("td", format(e.minutes)), actions);
+    return row;
+  }));
+}
+
+// Runs an action, reloads the lists and shows any error on the page.
+async function run(action) {
+  $("message").textContent = "";
+  try {
+    await action();
+    await refresh();
+    return true;
+  } catch (error) {
+    $("message").textContent = error.message;
+    return false;
+  }
+}
+
+$("form").onsubmit = async (event) => {
+  event.preventDefault();
+  const entry = {
+    topic: $("topic").value,
+    category: $("category").value,
+    day: $("day").value,
+    minutes: Number($("hours").value) * 60 + Number($("minutes").value),
+    notes: $("notes").value,
+  };
+  const saved = await run(() => api("/api/entries", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(entry),
+  }));
+  if (saved) {
+    $("topic").value = "";
+    $("notes").value = "";
+  }
+};
+
+// The start time is stored in the browser, so a page reload keeps the timer going.
+function tick() {
+  const start = Number(localStorage.getItem(TIMER_KEY));
+  const seconds = start ? Math.floor((Date.now() - start) / 1000) : 0;
+  const pad = (n) => String(n).padStart(2, "0");
+  $("clock").textContent = `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`;
+  $("toggle").textContent = start ? "Stop timer" : "Start timer";
+}
+
+$("toggle").onclick = () => {
+  const start = Number(localStorage.getItem(TIMER_KEY));
+  if (start) {
+    const total = Math.min(1440, Math.max(1, Math.round((Date.now() - start) / 60000)));
+    $("hours").value = Math.floor(total / 60);
+    $("minutes").value = total % 60;
+    $("day").value = isoDay();
+    localStorage.removeItem(TIMER_KEY);
+    $("message").textContent = "Time filled in below. Add a topic and press Save.";
+    $("topic").focus();
+  } else {
+    localStorage.setItem(TIMER_KEY, Date.now());
+    $("message").textContent = "";
+  }
+  tick();
+};
+
+$("day").value = isoDay();
+setInterval(tick, 1000);
+tick();
+run(async () => {});
+</script>
+</body>
+</html>
