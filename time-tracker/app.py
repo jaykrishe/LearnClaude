@@ -11,6 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HOST = "127.0.0.1"
+# Browsers send names ending in .localhost back to this computer.
+NAME = "jaytimetracker.localhost"
 PORT = int(os.environ.get("PORT", "8765"))
 DB_PATH = Path(os.environ.get("TRACKER_DB", "~/.learning-time/entries.db")).expanduser()
 PAGE = Path(__file__).with_name("index.html")
@@ -109,7 +111,8 @@ class Handler(BaseHTTPRequestHandler):
     def allowed_host(self):
         # Rejects other websites that point their own domain at 127.0.0.1.
         port = self.server.server_address[1]
-        if self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}"):
+        allowed = [f"{name}:{port}" for name in (NAME, HOST, "localhost")]
+        if self.headers.get("Host", "").lower() in allowed:
             return True
         self.send(403, {"error": "Forbidden"})
         return False
@@ -159,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     server = ThreadingHTTPServer((HOST, PORT), Handler)
-    print(f"Learning Time Tracker: http://{HOST}:{PORT}")
+    print(f"Learning Time Tracker: http://{NAME}:{PORT}")
     print(f"Data file: {DB_PATH}")
     print("Press Ctrl+C to stop.")
     try:

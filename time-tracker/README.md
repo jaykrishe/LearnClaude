@@ -9,7 +9,7 @@ Mac; needs Python 3 and nothing else.
 python3 app.py
 ```
 
-Open <http://127.0.0.1:8765>. Press Ctrl+C in the terminal to stop.
+Open <http://jaytimetracker.localhost:8765> (<http://127.0.0.1:8765> also works). Press Ctrl+C in the terminal to stop.
 
 ## Use
 

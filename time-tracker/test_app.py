@@ -54,6 +54,10 @@ class AppTest(unittest.TestCase):
         form = {"Content-Type": "text/plain"}
         self.assertEqual(self.request("POST", "/api/entries", json.dumps(ENTRY), form)[0], 415)
 
+    def test_custom_name(self):
+        host = f"JayTimeTracker.localhost:{self.server.server_address[1]}"
+        self.assertEqual(self.request("GET", "/", headers={"Host": host})[0], 200)
+
     def test_page_and_csv(self):
         app.add_entry({**ENTRY, "topic": "=1+1"})
         self.assertIn("Learning Time Tracker", self.request("GET", "/")[1])
